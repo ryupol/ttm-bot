@@ -1,0 +1,6 @@
+secrets/
+*.pyc
+__pycache__/
+.pytest_cache/
+bot_data/
+*.log

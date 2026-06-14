@@ -1,0 +1,16 @@
+accounts:
+  - id: 1
+    email_env: ACCOUNT_1_EMAIL
+    pass_env: ACCOUNT_1_PASS
+    citizen_id: "1234567890121"
+    proxy_id: null
+  - id: 2
+    email_env: ACCOUNT_2_EMAIL
+    pass_env: ACCOUNT_2_PASS
+    citizen_id: "9876543210983"
+    proxy_id: astrill_th
+proxies:
+  astrill_th:
+    type: http
+    host: 127.0.0.1
+    port: 8080

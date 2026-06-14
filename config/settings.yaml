@@ -1,0 +1,9 @@
+mode: friend
+manual_solve_timeout: 300
+click_delay_min_ms: 50
+click_delay_max_ms: 300
+debug: false
+telegram:
+  enabled: true
+  token_env: TELEGRAM_TOKEN
+  chat_id_env: TELEGRAM_CHAT_ID

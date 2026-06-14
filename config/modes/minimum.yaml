@@ -1,0 +1,5 @@
+workers:
+  - worker_id: 1
+    account_id: 1
+    browser: chromium
+    proxy_id: null
