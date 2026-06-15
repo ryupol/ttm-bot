@@ -9,15 +9,25 @@ def pick_seats(
 ) -> List[Dict]:
     prefer_rows = strategy.get("prefer_rows", [])
     avoid_rows = set(strategy.get("avoid_rows", []))
+    prefer_center = strategy.get("prefer_center", True)
 
     filtered = [s for s in available if s["row"] not in avoid_rows]
     by_row: Dict[int, List[Dict]] = {}
     for seat in filtered:
         by_row.setdefault(seat["row"], []).append(seat)
 
-    extra_rows = sorted(r for r in by_row if r not in prefer_rows)
-    search_order = [r for r in prefer_rows if r in by_row] + extra_rows
+    all_rows = sorted(by_row.keys())
 
+    if prefer_center and all_rows:
+        mid_row = (all_rows[0] + all_rows[-1]) / 2.0
+        extra_rows = sorted(
+            (r for r in by_row if r not in prefer_rows),
+            key=lambda r: abs(r - mid_row),
+        )
+    else:
+        extra_rows = sorted(r for r in by_row if r not in prefer_rows)
+
+    search_order = [r for r in prefer_rows if r in by_row] + extra_rows
     center_col = total_cols / 2.0
 
     for desired_count in range(count, 0, -1):

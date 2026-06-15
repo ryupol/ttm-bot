@@ -1,0 +1,11 @@
+# --- Required ---
+event_url: https://www.thaiticketmajor.com/performance/once-again.html
+ticket_count: 4
+
+# --- Optional ---
+# sale_time: "2026-06-18 19:30"   # uncomment to make bot wait until this time (Asia/Bangkok)
+# zone_priority: ["A", "B"]       # preferred zones in order; leave empty = pick first available
+
+zone_priority: []
+seat_strategy:
+  prefer_center: true

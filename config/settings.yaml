@@ -1,3 +1,5 @@
+base_url: https://www.thaiticketmajor.com
+headless: false
 mode: friend
 manual_solve_timeout: 300
 click_delay_min_ms: 50

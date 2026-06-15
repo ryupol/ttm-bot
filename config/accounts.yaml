@@ -2,12 +2,12 @@ accounts:
   - id: 1
     email_env: ACCOUNT_1_EMAIL
     pass_env: ACCOUNT_1_PASS
-    citizen_id: "1234567890121"
+    citizen_id_env: ACCOUNT_1_CITIZEN_ID
     proxy_id: null
   - id: 2
     email_env: ACCOUNT_2_EMAIL
     pass_env: ACCOUNT_2_PASS
-    citizen_id: "9876543210983"
+    citizen_id_env: ACCOUNT_2_CITIZEN_ID
     proxy_id: astrill_th
 proxies:
   astrill_th:

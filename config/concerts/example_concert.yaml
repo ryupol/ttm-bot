@@ -1,7 +1,5 @@
 event_url: https://www.thaiticketmajor.com/performance/example-concert.html
-performance_id: 590
-round_id: 81775
-sale_start: "2026-12-01T10:00:00+07:00"
+event_date: "2026-12-15"
 zone_priority: ["B2", "B1", "A2", "A1"]
 ticket_count: 4
 seat_strategy:
@@ -9,7 +7,7 @@ seat_strategy:
   avoid_rows: [1, 2]
   prefer_center: true
 selectors:
-  buy_now_btn: "a.btn.btn-primary"
+  buy_now_btn: "a.btn-buynow"
   zone_link: "a[href*='zone={zone}']"
   seat_btn: "td.seat-available"
   qty_select: "select[name='qty']"

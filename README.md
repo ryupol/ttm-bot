@@ -1,6 +1,6 @@
 # TTM Concert Ticket Bot
 
-Playwright-based multi-worker bot for Thai Ticket Major (thaiticketmajor.com). Fires multiple browser workers simultaneously at sale open, handles queue/verify/CAPTCHA flow, notifies via Telegram.
+Playwright-based multi-worker bot for Thai Ticket Major (thaiticketmajor.com). Fires multiple browser workers simultaneously at sale open, handles queue/verify/CAPTCHA flow, picks center seats automatically, and notifies via Telegram.
 
 ---
 
@@ -10,22 +10,22 @@ Playwright-based multi-worker bot for Thai Ticket Major (thaiticketmajor.com). F
 # Install Python deps
 pip install -r requirements.txt
 
-# Install Playwright browsers
-playwright install chromium firefox webkit
+# Install Playwright browsers (patchright builds Chromium with Akamai bypass)
+patchright install chromium
 
 # Set up secrets
-cp secrets/.env.example secrets/.env   # or create from scratch — see section 2
+cp secrets/.env.example secrets/.env   # or create manually — see section 2
 # Edit secrets/.env with real credentials
 
-# Run (will prompt for zone choice)
-python orchestrator.py --concert wu_destiny_2026 --mode friend
+# Run (prompts for zone choice at startup)
+python orchestrator.py --concert once_again_2026 --mode minimum --browser chrome
 ```
 
 ---
 
 ## 2. `secrets/.env`
 
-File location: `secrets/.env`. Loaded automatically at startup — never committed.
+File: `secrets/.env`. Loaded automatically at startup — never committed to git.
 
 ```dotenv
 ACCOUNT_1_EMAIL=you@example.com
@@ -42,12 +42,10 @@ TELEGRAM_CHAT_ID=987654321
 |---|---|
 | `ACCOUNT_1_EMAIL` | TTM login email for account 1 |
 | `ACCOUNT_1_PASS` | TTM login password for account 1 |
-| `ACCOUNT_2_EMAIL` | TTM login email for account 2 |
-| `ACCOUNT_2_PASS` | TTM login password for account 2 |
-| `TELEGRAM_TOKEN` | Bot token from BotFather (see section 9) |
-| `TELEGRAM_CHAT_ID` | Your Telegram user/group ID — bot sends alerts here |
+| `TELEGRAM_TOKEN` | Bot token from BotFather |
+| `TELEGRAM_CHAT_ID` | Your Telegram user/group ID — bot sends alerts + screenshots here |
 
-Credentials are referenced by name in `config/accounts.yaml` (`email_env`, `pass_env`) so adding more accounts does not require touching the env keys schema.
+Credentials are referenced by name in `config/accounts.yaml` (`email_env`, `pass_env`) so adding more accounts doesn't change the env key schema.
 
 ---
 
@@ -58,12 +56,11 @@ accounts:
   - id: 1
     email_env: ACCOUNT_1_EMAIL
     pass_env: ACCOUNT_1_PASS
-    citizen_id: "1234567890121"
+    citizen_id_env: ACCOUNT_1_CITIZEN_ID   # optional; random Thai ID generated if omitted
     proxy_id: null
   - id: 2
     email_env: ACCOUNT_2_EMAIL
     pass_env: ACCOUNT_2_PASS
-    citizen_id: "9876543210983"
     proxy_id: astrill_th
 
 proxies:
@@ -73,20 +70,12 @@ proxies:
     port: 8080
 ```
 
-**Field reference**
-
 | Field | Description |
 |---|---|
 | `id` | Integer key referenced by mode worker specs |
-| `email_env` / `pass_env` | Name of env var holding credentials (from `secrets/.env`) |
-| `citizen_id` | 13-digit Thai national ID. Submitted to `verify.php` during queue identity check. Must be valid and match the TTM account. |
-| `proxy_id` | `null` = use host machine's network (home WiFi). Named key (e.g. `astrill_th`) = look up proxy in `proxies:` block below. |
-
-**Adding more accounts**
-
-1. Add env vars to `secrets/.env`: `ACCOUNT_3_EMAIL`, `ACCOUNT_3_PASS`
-2. Add entry under `accounts:` in `accounts.yaml` with `id: 3`, correct `citizen_id`, `proxy_id`
-3. Reference `account_id: 3` in the desired mode yaml under `config/modes/`
+| `email_env` / `pass_env` | Name of env var holding credentials |
+| `citizen_id_env` | Env var for Thai national ID (submitted to `verify.php`). If omitted, a random valid ID is generated. |
+| `proxy_id` | `null` = home network. Named key = look up in `proxies:` block. |
 
 ---
 
@@ -95,9 +84,9 @@ proxies:
 ```yaml
 mode: friend
 manual_solve_timeout: 300
-click_delay_min_ms: 50
-click_delay_max_ms: 300
 debug: false
+headless: false
+base_url: https://www.thaiticketmajor.com
 telegram:
   enabled: true
   token_env: TELEGRAM_TOKEN
@@ -106,171 +95,157 @@ telegram:
 
 | Field | Description |
 |---|---|
-| `mode` | Default run mode when `--mode` is not passed on CLI (`minimum`, `friend`, or `paranoid`) |
-| `manual_solve_timeout` | Seconds to wait for human to solve CAPTCHA before worker gives up. 300 = 5 minutes. |
-| `debug` | `false` in production. `true` (or `--debug` flag) pauses Playwright at each key page for DevTools inspection. |
-| `click_delay_min_ms` / `click_delay_max_ms` | Random delay range between clicks to mimic human timing. |
-| `telegram.enabled` | `true` = send Telegram notifications. `false` = print to stdout only. |
+| `mode` | Default run mode when `--mode` not passed (`minimum`, `friend`, `paranoid`) |
+| `manual_solve_timeout` | Seconds to wait for human CAPTCHA/manual solve before timeout |
+| `debug` | `true` (or `--debug` flag) pauses at each page for DevTools inspection |
+| `headless` | `false` = visible browser (recommended). `true` = headless. |
+| `telegram.enabled` | `true` = send Telegram text + screenshot on stuck. `false` = stdout only. |
 
 ---
 
-## 5. Run Modes
+## 5. Adding a Concert
 
-Modes are defined in `config/modes/<name>.yaml`. Each worker gets one browser process.
-
-| Mode | Workers | Browsers | IPs | Use case |
-|---|---|---|---|---|
-| `minimum` | 1 | Chromium | 1 (home) | Test selectors, dry run |
-| `friend` | 3 | Chromium + Firefox + WebKit | 2 (home + Astrill VPN) | Standard real run with 2 accounts |
-| `paranoid` | 5 | Chromium×2 + Firefox×2 + WebKit | 3 (home + VPN combinations) | Maximum parallel attempts, 2 accounts, mobile UA variant |
-
-**friend** uses `account_id 1` on Chromium+Firefox (home IP) and `account_id 2` on WebKit via `astrill_th`.
-
-**paranoid** adds two extra workers: worker 4 uses account 2 on Chromium mobile (home IP), worker 5 uses account 1 on Firefox via Astrill.
-
----
-
-## 6. Adding a New Concert
-
-**Step 1 — Copy example config**
+**Step 1 — Create config**
 
 ```bash
 cp config/concerts/example_concert.yaml config/concerts/my_concert_2026.yaml
 ```
 
-**Step 2 — Fill in event fields**
+**Step 2 — Minimal required fields**
 
 ```yaml
+# --- Required ---
 event_url: https://www.thaiticketmajor.com/performance/my-concert.html
-performance_id: 590          # from TTM URL: /concert/<performance_id>/
-round_id: 81775              # from round selector on event page
-sale_start: "2026-12-01T10:00:00+07:00"   # ISO-8601, Bangkok time (+07:00)
 ticket_count: 4
+
+# --- Optional ---
+# sale_time: "2026-12-01 10:00"    # Asia/Bangkok. Uncomment to make bot wait until this time.
+# zone_priority: ["B", "A"]        # preferred zones in order; leave empty = pick first available by seat count
 ```
 
-`performance_id` and `round_id` appear in the URL on the TTM event page once you click through to a specific round.
+`zone_priority` uses prefix matching: `"B"` matches `B1`, `B2`, `B3`. Leave empty to let the bot pick the zone with the most available seats.
 
-**Step 3 — Set zone priority**
-
-```yaml
-zone_priority: ["B2", "B1", "A2", "A1"]
-```
-
-Zone names must exactly match what appears in the URL on `zones.php` (e.g. `?zone=B2`). Open the event page in a browser, navigate to the seat map, hover zone links — the `zone=` query param value is the name to use.
-
-**Step 4 — Configure seat strategy**
+**Step 3 — (Optional) seat strategy**
 
 ```yaml
 seat_strategy:
-  prefer_rows: [5, 6, 7, 8, 9, 10]   # rows tried first
-  avoid_rows: [1, 2]                  # never pick these rows
-  prefer_center: true                 # prefer seats closest to column midpoint
+  prefer_center: true          # pick seats closest to column midpoint (default: true)
+  prefer_rows: [5, 6, 7]      # try these row numbers first
+  avoid_rows: [1, 2]           # never pick these rows
 ```
 
-**Step 5 — Verify selectors with `--debug`**
-
-```bash
-python orchestrator.py --concert my_concert_2026 --mode minimum --debug
-```
-
-At each pause, open DevTools Console and run `document.querySelector(...)` to verify:
-
-| Selector | What to check |
-|---|---|
-| `zone_link` | `a[href*='zone={zone}']` — each zone link must contain `zone=ZONENAME` in href |
-| `seat_btn` | `td.seat-available` — available seat cells; class name may differ per event |
-| `add_to_cart` | `button[type='submit']` — the final "add to cart" button on seat confirmation |
-
-Update `selectors:` in the concert yaml with corrected values before running for real.
+With `prefer_center: true`, the bot also picks the **middle row** first (not row A). Rows are sorted by distance from the center row of the available set.
 
 ---
 
-## 7. Running the Bot
+## 6. Run Modes
 
-**Find real selectors (safe, no purchase)**
+| Mode | Workers | Use case |
+|---|---|---|
+| `minimum` | 1 | Testing, dry runs |
+| `friend` | 2 | Two accounts in parallel |
+| `paranoid` | Custom | Max parallel attempts |
 
-```bash
-python orchestrator.py --concert wu_destiny_2026 --mode minimum --debug
-```
-
-Runs 1 worker with browser visible, pauses at each page. No sale-speed pressure. Use to validate all selectors before sale day.
-
-**Real run**
+**Run command**
 
 ```bash
-python orchestrator.py --concert wu_destiny_2026 --mode friend
+python orchestrator.py --concert my_concert_2026 --mode friend --browser chrome
 ```
 
-Fires 3 parallel workers at sale open time. Workers sleep until `sale_start`, then hit the site simultaneously.
+**CLI flags**
 
-**Zone prompt**
+| Flag | Description |
+|---|---|
+| `--concert` | Concert config name (without `.yaml`) |
+| `--mode` | Run mode: `minimum`, `friend`, `paranoid` |
+| `--browser` | Override browser: `chrome` (system Chrome, recommended), `chromium`, `firefox`, `webkit` |
+| `--debug` | Pause at each page for DevTools inspection |
+| `--sale-time` | Override sale time: `"2026-12-01 10:00"` Asia/Bangkok |
+| `--setup` | Manual login warmup — launches browser, saves session to `bot_data/worker_1/` |
 
-At startup the bot prints:
+**Zone prompt at startup**
 
 ```
-Zones in config order: A, B, C
+Zones in config order: C, B, A
 Bot picks seats from CENTER of chosen zone, expands outward if needed.
 Enter your preferred zone (or press Enter to use config order):
 ```
 
-- Type a zone name (e.g. `A`) to try that zone first across all workers.
-- Press Enter to use the `zone_priority` order from the concert yaml.
-- If the entered zone is not in config, falls back to config order.
+Type a zone letter (e.g. `C`) to try that zone first. Press Enter to use config order. Zone selection reads live seat counts from the "ที่นั่งว่าง" popup — only zones with available seats are tried.
 
-Center-seat preference: within the chosen zone, `prefer_center: true` sorts available seats by distance from the column midpoint, so block-center seats are attempted first.
+---
+
+## 7. How the Bot Works
+
+The bot uses a **page-dispatch loop**: after every navigation it classifies the current URL and calls the matching handler.
+
+| Page type | URL pattern | Handler action |
+|---|---|---|
+| `event` | `performance/` | Find and click buy button |
+| `verify_condition` | `verify_condition.php` | Click confirm/proceed button |
+| `verify` | `verify.php` | Submit random Thai ID |
+| `queue` | `/queue` | Hold position, watch for CAPTCHA |
+| `zones` | `zones.php` | Open popup, read seat counts, click zone row |
+| `fixed` | `fixed.php` | Pick center seats, confirm; retry up to 5× if seats taken mid-click |
+| `payment` | `paymentall.php` | Notify Telegram, hold browser for manual payment |
+| `error` | `error.php` | Log error code, navigate back to zones |
+| `unknown` | anything else | Notify Telegram with screenshot, wait for manual fix |
+
+**Seat selection within a zone:**
+- Reads all available seats (`div.seatuncheck`)
+- Sorts rows by distance from middle row (center-first when `prefer_center: true`)
+- Finds best contiguous block of `ticket_count` seats closest to column midpoint
+- If confirm fails (seats taken by someone else mid-click): unchecks, re-reads fresh availability, re-picks — up to 5 retries
+- If zone fully exhausted: moves to next zone (re-opens popup for fresh counts)
+- Getting fewer than `ticket_count` but ≥ 1 is acceptable — proceeds to payment
 
 ---
 
 ## 8. Debug Mode
 
-Pass `--debug` or set `debug: true` in `settings.yaml`. Forces `headless: false`.
+```bash
+python orchestrator.py --concert my_concert_2026 --mode minimum --debug
+```
 
-Workers pause at these points:
+At each page pause, press:
+- `c` — continue to next step
+- `d` — re-dump screenshot + HTML
+- `q` — abort worker
 
-| Pause point | What to inspect |
-|---|---|
-| After login page load | Check if login form selectors match; look for bot-detection banners |
-| After queue entry | Confirm queue position element exists; note queue URL pattern |
-| On `verify.php` | Check CAPTCHA type (`img.captcha` vs reCAPTCHA iframe vs puzzle slider); verify `citizen_id` field name |
-| On zone map (`zones.php`) | Right-click zone links → Copy → inspect `href` for `zone=` param value |
-| On seat map | Inspect available seat cells — confirm CSS class for `seat_btn` selector |
-| Before cart submit | Verify `add_to_cart` button selector; check qty select name |
-
-Each pause prints a message to stdout. Press Enter in the terminal to continue to the next step.
+Screenshots and HTML dumps saved to `debug_screenshots/` on every page transition (even without `--debug`).
 
 ---
 
-## 9. Telegram Setup
+## 9. Telegram Notifications
 
-**Create bot and get token**
+Bot sends on:
+- Worker start
+- Zone sold out → switching to next
+- Manual takeover triggered (text + screenshot of stuck page)
+- Payment page reached
 
-1. Open Telegram, search `@BotFather`
-2. Send `/newbot` — follow prompts, get token like `123456789:AAF...`
-3. Paste token as `TELEGRAM_TOKEN` in `secrets/.env`
-
-**Get your chat ID**
-
-1. Send any message to your new bot
-2. Open in browser:
-   ```
-   https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates
-   ```
-3. Find `"chat":{"id":XXXXXXXXX}` in the JSON response — that number is your `TELEGRAM_CHAT_ID`
-4. Paste it as `TELEGRAM_CHAT_ID` in `secrets/.env`
-
-**Test**
+**Setup:**
+1. `@BotFather` → `/newbot` → get token → `TELEGRAM_TOKEN` in `.env`
+2. Send any message to your bot
+3. Visit `https://api.telegram.org/bot<TOKEN>/getUpdates` → find `"chat":{"id":XXXX}` → `TELEGRAM_CHAT_ID`
 
 ```bash
+# Test
 curl "https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>&text=test"
 ```
 
-Should return `"ok":true` and deliver a message to your Telegram.
+---
 
-Enable in settings:
+## 10. Running Tests
 
-```yaml
-telegram:
-  enabled: true
+```bash
+python -m pytest tests/ -v
 ```
 
-Bot sends notifications on: worker start, successful cart add, checkout URL, errors, and final completion.
+| Test file | Covers |
+|---|---|
+| `test_seat_picker.py` | Center-row selection, center-column selection, contiguous runs, fallback to fewer seats, avoid/prefer rows |
+| `test_notifier.py` | `send()` API call, `send_photo()` API call, disabled mode, network failure resilience, caption truncation |
+| `test_flow_classify.py` | `_classify_page()` for all URL patterns including `verify_condition`, `error`, ordering edge cases |
+| `test_config_loader.py` | Concert/mode/account YAML loading with env var resolution |
+| `test_selectors.py` | Selector resolution and template substitution |
