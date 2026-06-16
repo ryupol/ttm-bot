@@ -1,5 +1,5 @@
-"""Tests for page classifier and dispatch helpers in bot/flow.py."""
-from bot.flow import _classify_page, _is_known_page
+"""Tests for page classifier in bot/flow.py."""
+from bot.flow import _classify_page
 
 
 # ---------------------------------------------------------------------------
@@ -45,18 +45,3 @@ def test_classify_verify_condition_before_verify():
     url = "https://booking.thaiticketmajor.com/booking/3m/verify_condition.php"
     assert _classify_page(url) == "verify_condition"
     assert _classify_page(url) != "verify"
-
-
-# ---------------------------------------------------------------------------
-# _is_known_page (legacy helper, still used in a few spots)
-# ---------------------------------------------------------------------------
-
-def test_is_known_page_zones():
-    assert _is_known_page("https://booking.thaiticketmajor.com/booking/3m/zones.php?query=458")
-
-def test_is_known_page_performance():
-    assert _is_known_page("https://www.thaiticketmajor.com/performance/once-again.html")
-
-def test_is_known_page_unknown():
-    # something completely off-site or random redirect
-    assert not _is_known_page("https://ads.doubleclick.net/something")

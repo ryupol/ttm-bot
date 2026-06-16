@@ -161,7 +161,7 @@ python orchestrator.py --concert my_concert_2026 --mode friend --browser chrome
 | `--browser` | Override browser: `chrome` (system Chrome, recommended), `chromium`, `firefox`, `webkit` |
 | `--debug` | Pause at each page for DevTools inspection |
 | `--sale-time` | Override sale time: `"2026-12-01 10:00"` Asia/Bangkok |
-| `--setup` | Manual login warmup — launches browser, saves session to `bot_data/worker_1/` |
+| `--fresh` | Wipe `bot_data/worker_*/` before launch (forces re-login). Bot auto-pauses for manual login if auto fails. |
 
 **Zone prompt at startup**
 

@@ -5,7 +5,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 from patchright.async_api import async_playwright, Page, BrowserContext
-from bot.selectors import resolve
 from bot.seat_picker import pick_seats
 from bot.notifier import Notifier
 from bot.config_loader import _gen_thai_id
@@ -38,19 +37,6 @@ async def _click_with_retry(page: Page, selector: str, retries: int = 3, timeout
             return True
         except Exception as e:
             print(f"{_ts()} [flow] Click '{label or selector}' attempt {attempt}/{retries} failed: {e}")
-            if attempt < retries:
-                pass
-    return False
-
-
-async def _wait_for_nav_with_retry(page: Page, url_check, retries: int = 3, timeout: int = 10000, label: str = "") -> bool:
-    """Wait for URL condition with retries. Returns True if condition met."""
-    for attempt in range(1, retries + 1):
-        try:
-            await page.wait_for_url(url_check, timeout=timeout)
-            return True
-        except Exception as e:
-            print(f"{_ts()} [flow] Nav wait '{label}' attempt {attempt}/{retries} failed: {e}")
             if attempt < retries:
                 pass
     return False
@@ -90,12 +76,6 @@ async def _check_akamai_challenge(page: Page, worker_id: int, notifier=None) -> 
 
 
 _TTY = None
-
-# Known URL fragments — used to detect "unknown page" state.
-_KNOWN_PAGES = ("signin.php", "verify.php", "queue", "zones.php", "fixed.php",
-                "paymentall.php", "index.html", "performance/", "booking/",
-                "thaiticketmajor.com")
-
 
 async def _manual_takeover(page: Page, worker_id: int, notifier, reason: str, timeout: int = 600) -> None:
     """Notify Telegram (text + screenshot) + wait for user to press Enter in terminal."""
@@ -149,10 +129,6 @@ async def _manual_takeover(page: Page, worker_id: int, notifier, reason: str, ti
     print(f"{_ts()} [worker {worker_id}] Resuming after manual takeover (url={page.url})")
 
 
-def _is_known_page(url: str) -> bool:
-    return any(k in url for k in _KNOWN_PAGES)
-
-
 def _get_tty():
     global _TTY
     if _TTY is None or _TTY.closed:
@@ -164,6 +140,7 @@ def _get_tty():
 
 
 _LOGGER_INJECTED: set = set()
+_LOGGER_KIND: dict = {}  # page_id -> current page kind string
 
 _JS_INTERACTION_LOGGER = """
 () => {
@@ -194,17 +171,20 @@ _JS_INTERACTION_LOGGER = """
 }
 """
 
-async def _inject_interaction_logger(page: Page, worker_id: int):
+async def _inject_interaction_logger(page: Page, worker_id: int, page_kind: str = "?"):
     page_id = id(page)
+    _LOGGER_KIND[page_id] = page_kind
     if page_id not in _LOGGER_INJECTED:
+        def _emit(msg):
+            kind = _LOGGER_KIND.get(page_id, "?")
+            print(f"{_ts()} [DEBUG worker {worker_id} {kind}] USER: {msg}")
         try:
-            await page.expose_function("__ttm_log", lambda msg: print(f"{_ts()} [DEBUG worker {worker_id}] USER: {msg}"))
+            await page.expose_function("__ttm_log", _emit)
             await page.add_init_script(_JS_INTERACTION_LOGGER)
             _LOGGER_INJECTED.add(page_id)
             print(f"{_ts()} [DEBUG worker {worker_id}] interaction logger registered")
         except Exception as e:
             print(f"{_ts()} [DEBUG worker {worker_id}] expose_function failed: {e}")
-    # Only inject into main frame — avoids spam from ad/tracker iframes
     try:
         await page.main_frame.evaluate(_JS_INTERACTION_LOGGER)
     except Exception:
@@ -217,7 +197,7 @@ async def _debug_pause(page: Page, worker_id: int, label: str, debug: bool):
         return
     shots_dir = Path("debug_screenshots")
     shots_dir.mkdir(exist_ok=True)
-    await _inject_interaction_logger(page, worker_id)
+    await _inject_interaction_logger(page, worker_id, _classify_page(page.url))
     while True:
         print(f"\n[DEBUG worker {worker_id}] PAUSED at: {label}")
         print(f"{_ts()} [DEBUG] URL: {page.url}")
@@ -806,12 +786,15 @@ async def _select_seats(page: Page, concert: dict):
     for attempt in range(1, max_retries + 1):
         # Step 1: wait for at least one seatuncheck to appear (DOM-only check, no side effects).
         # 50ms polling = fire pick within 50ms of seats appearing.
+        t0 = time.time()
+        print(f"{_ts()} [flow] _select_seats entry, polling for seat DOM...")
         try:
             await page.wait_for_function(
                 "() => document.querySelectorAll(\"div[id^='checkseat-'].seatuncheck\").length > 0",
                 timeout=15000,
                 polling=50,
             )
+            print(f"{_ts()} [flow] seat DOM appeared after {time.time()-t0:.2f}s")
         except Exception as e:
             if "fixed.php" not in page.url:
                 print(f"{_ts()} [flow] page navigated mid-wait — likely success: {page.url}")
@@ -906,15 +889,15 @@ def _classify_page(url: str) -> str:
 
 _MAX_VISITS = {
     "login":            2,
-    "verify_condition": 3,
-    "verify":           4,
+    "verify_condition": 2,
+    "verify":           3,
     "queue":            1,
-    "zones":            5,
-    "fixed":            15,
+    "zones":            3,
+    "fixed":            5,
     "payment":          1,
-    "error":            3,
-    "home":             3,
-    "event":            5,
+    "error":            2,
+    "home":             2,
+    "event":            3,
     "unknown":          1,
 }
 
@@ -966,6 +949,39 @@ async def _h_zones(page, concert, ctx, worker_id, notifier, settings, debug):
     zones_tried: set = ctx.setdefault("zones_tried", set())
     ctx["zones_base_url"] = page.url
 
+    # --- Pick round if URL missing rdId or page exposes #rdId dropdown ---
+    # Without rdId the popup never populates (avail_data ajax needs round).
+    if "rdId=" not in page.url:
+        try:
+            sel_el = await page.query_selector("select#rdId, select[name='rdId']")
+            if sel_el:
+                options = await page.evaluate(
+                    """() => {
+                        const s = document.querySelector("select#rdId, select[name='rdId']");
+                        if (!s) return [];
+                        return [...s.options].map(o => ({value: o.value, text: o.text.trim()}));
+                    }"""
+                )
+                real = [o for o in options if o["value"] and "select" not in o["text"].lower()]
+                if real:
+                    idx = max(1, int(concert.get("round_index", 1))) - 1
+                    idx = min(idx, len(real) - 1)
+                    chosen = real[idx]
+                    print(f"{_ts()} [flow] zones: selecting round '{chosen['text']}' (value={chosen['value']})")
+                    await page.select_option("select#rdId, select[name='rdId']", chosen["value"])
+                    # Page reloads with rdId param. Wait for URL update.
+                    try:
+                        await page.wait_for_url(lambda u: "rdId=" in u, timeout=10000)
+                    except Exception:
+                        pass
+                    try:
+                        await page.wait_for_load_state("domcontentloaded", timeout=5000)
+                    except Exception:
+                        pass
+                    ctx["zones_base_url"] = page.url
+        except Exception as e:
+            print(f"{_ts()} [flow] zones: round-select skipped ({e})")
+
     # --- Open the popup ---
     popup_btn = await page.query_selector("button#popup-avail")
     if not popup_btn:
@@ -989,21 +1005,21 @@ async def _h_zones(page, concert, ctx, worker_id, notifier, settings, debug):
         return "manual"
 
     loaded = False
-    for attempt in range(1, 4):
+    for attempt in range(1, 3):
         try:
             await popup_btn.click()
-            await page.wait_for_selector("#popup-event-zone #avail_data", timeout=8000)
+            await page.wait_for_selector("#popup-event-zone #avail_data", timeout=6000)
             loaded = True
             break
         except Exception as e:
-            print(f"{_ts()} [flow] Popup open attempt {attempt}/3: {e}")
+            print(f"{_ts()} [flow] Popup open attempt {attempt}/2: {e}")
             popup_btn = await page.query_selector("button#popup-avail")
             if not popup_btn:
                 break
 
     if not loaded:
         await _manual_takeover(page, worker_id, notifier,
-            "Zone popup failed to load after 3 attempts — open it manually then press Enter")
+            "Zone popup failed to load — open it manually then press Enter")
         return "manual"
 
     # --- Parse rows while popup is open ---
@@ -1057,7 +1073,9 @@ async def _h_zones(page, concert, ctx, worker_id, notifier, settings, debug):
     print(f"{_ts()} [flow] Clicking zone {zcode} row (seats={seat_map.get(zcode)}) via popup tr")
 
     # Fire tr click + gonextstep AJAX in parallel — server only processes one,
-    # whichever wins. 18s timeout covers slow server response on sale day.
+    # whichever wins. Wait for fixed.php URL only briefly here; the real wait
+    # for seat-DOM happens in _select_seats which can start polling earlier
+    # if dispatch loop hands off fast.
     try:
         await page.evaluate(
             f"""() => {{
@@ -1129,15 +1147,63 @@ async def _h_payment(page, concert, ctx, worker_id, notifier, settings, debug):
 
 
 async def _h_verify_condition(page, concert, ctx, worker_id, notifier, settings, debug):
-    """Handle verify_condition.php — terms/round selector before zones.
-    Tries known confirm/proceed button selectors. Falls back to manual takeover."""
+    """Handle verify_condition.php — round selector + confirm button.
+    If page exposes #rdId dropdown, picks the round per concert['round_index']
+    (1-based, default 1 = first real round, skipping placeholder).
+    Without rdId selection, zones.php loads without rdId param and the seat
+    popup never populates."""
+    # --- Select round if dropdown present ---
+    try:
+        sel_el = await page.query_selector("select#rdId, select[name='rdId']")
+        if sel_el:
+            options = await page.evaluate(
+                """() => {
+                    const s = document.querySelector("select#rdId, select[name='rdId']");
+                    if (!s) return [];
+                    return [...s.options].map(o => ({value: o.value, text: o.text.trim()}));
+                }"""
+            )
+            # Filter placeholders (empty value or text containing "select")
+            real = [o for o in options if o["value"] and "select" not in o["text"].lower()]
+            if real:
+                idx = max(1, int(concert.get("round_index", 1))) - 1
+                idx = min(idx, len(real) - 1)
+                chosen = real[idx]
+                print(f"{_ts()} [flow] verify_condition: selecting round '{chosen['text']}' (value={chosen['value']})")
+                await page.select_option("select#rdId, select[name='rdId']", chosen["value"])
+                await _random_delay(150, 400)
+            else:
+                print(f"{_ts()} [flow] verify_condition: #rdId present but no real options")
+    except Exception as e:
+        print(f"{_ts()} [flow] verify_condition: round-select skipped ({e})")
+
+    # --- Tick T&C agreement (input#rdagree is a radio, not checkbox on TTM) ---
+    try:
+        await page.evaluate(
+            """() => {
+                const a = document.querySelector('#rdagree, input[name="rdagree"]');
+                if (a) { a.checked = true; a.dispatchEvent(new Event('change', {bubbles:true})); }
+                document.querySelectorAll('input[type=checkbox]').forEach(b => {
+                    if (!b.checked && b.offsetParent !== null) {
+                        b.checked = true;
+                        b.dispatchEvent(new Event('change', {bubbles:true}));
+                    }
+                });
+            }"""
+        )
+    except Exception:
+        pass
+
+    # Order matters: real confirm button first. a[href*='zones.php'] is the
+    # breadcrumb link and must NEVER be matched here.
     confirm_selectors = [
-        "a[href*='zones.php']",
+        "button#btn_verify",
+        "button.btn-solid-round5-blue[data-query]",
+        "button.btn-red.btn-signin-confirm",
         "button.btn-red",
         "a.btn-red",
         "button[type='submit']",
         "input[type='submit']",
-        "a.btn[href*='booking']",
     ]
     for sel in confirm_selectors:
         try:
@@ -1156,7 +1222,6 @@ async def _h_verify_condition(page, concert, ctx, worker_id, notifier, settings,
         except Exception:
             pass
 
-    # No auto button found — manual takeover
     await _manual_takeover(page, worker_id, notifier,
         "verify_condition page: couldn't find confirm button — click it manually then press Enter")
     return "manual"
@@ -1293,9 +1358,11 @@ async def run_worker(
                     await _login_if_needed(page, account, concert, worker_id, notifier, settings)
                 except Exception as e:
                     print(f"{_ts()} [worker {worker_id}] Auto login failed: {e}")
-                if not await _check_session(page, base_url, worker_id):
+                # Recheck loop: if user hits Enter without completing login,
+                # re-prompt until session is valid. Avoids cascading errors mid-flow.
+                while not await _check_session(page, base_url, worker_id):
                     await _manual_takeover(page, worker_id, notifier,
-                        "Auto login failed — log in manually then press Enter")
+                        "Login required — sign in manually in browser then press Enter")
 
             await _wait_for_sale_time(page, concert, worker_id)
 
@@ -1309,9 +1376,30 @@ async def run_worker(
 
             # Dispatch loop
             while True:
-                await log_step(f"dispatch url={page.url}")
                 kind = _classify_page(page.url)
                 visits[kind] = visits.get(kind, 0) + 1
+
+                # fixed.php is the hot path — skip all logging, screenshots, title
+                # round-trips, logger injection. Every ms matters when racing for seats.
+                if kind == "fixed":
+                    print(f"{_ts()} [worker {worker_id}] Page type: fixed (visit #{visits[kind]}) — FAST PATH")
+                    if visits[kind] > _MAX_VISITS.get(kind, 2):
+                        await _manual_takeover(page, worker_id, notifier,
+                            f"Stuck on 'fixed' page {visits[kind]} times — fix manually then press Enter")
+                        visits[kind] = 0
+                        continue
+                    result = await _HANDLERS["fixed"](page, concert, ctx, worker_id, notifier, settings, debug)
+                    # Logger + screenshot AFTER handler returns (page already navigated)
+                    try:
+                        await _inject_interaction_logger(page, worker_id, _classify_page(page.url))
+                    except Exception:
+                        pass
+                    await screenshot("after_fixed")
+                    if result is _DONE:
+                        break
+                    continue
+
+                await log_step(f"dispatch url={page.url}")
                 print(f"{_ts()} [worker {worker_id}] Page type: {kind} (visit #{visits[kind]})")
 
                 if visits[kind] > _MAX_VISITS.get(kind, 2):
@@ -1321,23 +1409,18 @@ async def run_worker(
                     visits[kind] = 0
                     continue
 
-                # For fixed.php: skip pre-handler overhead to start seat selection immediately
-                if kind != "fixed":
-                    try:
-                        await _inject_interaction_logger(page, worker_id)
-                    except Exception:
-                        pass
+                try:
+                    await _inject_interaction_logger(page, worker_id, kind)
+                except Exception:
+                    pass
 
                 handler = _HANDLERS[kind]
                 result = await handler(page, concert, ctx, worker_id, notifier, settings, debug)
 
-                await screenshot(f"after_{kind}")
-                # Inject logger after fixed handler (page has navigated to payment by now)
-                if kind == "fixed":
-                    try:
-                        await _inject_interaction_logger(page, worker_id)
-                    except Exception:
-                        pass
+                # If handler landed us on fixed.php, skip screenshot — next iteration
+                # is the fast path and we don't want to block on page.content() now.
+                if "fixed.php" not in page.url:
+                    await screenshot(f"after_{kind}")
 
                 if result is _DONE:
                     break
@@ -1366,7 +1449,10 @@ async def _login_if_needed(page: Page, account: dict, concert: dict, worker_id: 
     base_url = settings.get("base_url", "https://www.thaiticketmajor.com")
     # Check login status on homepage (avoids triggering Akamai on signin page)
     await page.goto(f"{base_url}/index.html", wait_until="domcontentloaded", timeout=30000)
-    await page.wait_for_load_state("networkidle", timeout=15000)
+    try:
+        await page.wait_for_load_state("networkidle", timeout=8000)
+    except Exception:
+        pass  # TTM keeps beacons open — networkidle rarely reaches
     await _check_akamai_challenge(page, worker_id, notifier)
     print(f"{_ts()} [worker {worker_id}] Login check on URL: {page.url}")
     try:
@@ -1431,10 +1517,13 @@ async def _login_if_needed(page: Page, account: dict, concert: dict, worker_id: 
             await page.wait_for_url(lambda u: "/user/signin.php" not in u, timeout=20000)
         except Exception:
             print(f"{_ts()} [worker {worker_id}] Login click submitted but URL still on signin")
-        await page.wait_for_load_state("networkidle", timeout=15000)
+        try:
+            await page.wait_for_load_state("networkidle", timeout=8000)
+        except Exception:
+            pass
         await _check_akamai_challenge(page, worker_id, notifier)
         if blocked["v"]:
-            msg = f"Worker {worker_id}: Akamai 403 on login. Cooldown 30-60min, OR manual login via --setup."
+            msg = f"Worker {worker_id}: Akamai 403 on login. Cooldown 30-60min, OR log in manually when bot pauses."
             print(f"\n{'='*60}\n{msg}\n{'='*60}\n")
             try: notifier.send(msg)
             except Exception: pass

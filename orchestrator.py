@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """
 Usage:
-    python orchestrator.py --concert <concert_name> [--mode minimum|friend|paranoid] [--debug]
+    python orchestrator.py --concert <concert_name> [--mode minimum|friend|paranoid] [--debug] [--fresh]
 
 Options:
     --concert   Concert config name (without .yaml), required
     --mode      Run mode: minimum | friend | paranoid (default: from settings.yaml)
     --debug     Pause at each page for DevTools inspection
+    --fresh     Wipe bot_data/worker_*/ before launch (forces re-login)
 """
 import argparse
 import asyncio
 import multiprocessing
 import os
 import random
+import shutil
 import time
 from pathlib import Path
 
@@ -62,49 +64,14 @@ def _prompt_zone(concert: dict) -> list:
     return reordered
 
 
-async def _setup_session():
-    """Launch patchright Chrome (same engine bot uses). User logs in manually.
-    Press Enter in terminal when done. Storage persists to bot_data/worker_1/."""
-    from patchright.async_api import async_playwright
-    from pathlib import Path
-    data_dir = Path("bot_data/worker_1").resolve()
-    data_dir.mkdir(parents=True, exist_ok=True)
-    settings = load_settings()
-    base_url = settings.get("base_url", "https://www.thaiticketmajor.com")
-
-    print(f"[setup] Launching patchright Chrome (Akamai-bypass build)")
-    print(f"[setup] 1. Log in at the signin page")
-    print(f"[setup] 2. After homepage shows you logged in, return to THIS terminal")
-    print(f"[setup] 3. Press Enter here to save and exit (do NOT close browser manually)")
-
-    async with async_playwright() as p:
-        ctx = await p.chromium.launch_persistent_context(
-            user_data_dir=str(data_dir),
-            channel="chrome",
-            headless=False,
-            no_viewport=True,
-            locale="th-TH",
-            timezone_id="Asia/Bangkok",
-        )
-        page = ctx.pages[0] if ctx.pages else await ctx.new_page()
-        await page.goto(f"{base_url}/user/signin.php")
-
-        loop = asyncio.get_event_loop()
-        await loop.run_in_executor(None, input, "[setup] Press Enter when logged in: ")
-
-        # Verify before closing.
-        try:
-            await page.goto(f"{base_url}/index.html", wait_until="domcontentloaded", timeout=20000)
-            signin_btn = await page.query_selector("button.btn-signin")
-            if signin_btn is None:
-                print("[setup] Login confirmed (no btn-signin on homepage)")
-            else:
-                print("[setup] WARNING: still see signin button on homepage. Login may not have persisted.")
-        except Exception as e:
-            print(f"[setup] Verify failed: {e}")
-
-        await ctx.close()
-    print("[setup] Session saved to", data_dir)
+def _wipe_bot_data():
+    root = Path("bot_data")
+    if not root.exists():
+        return
+    for child in root.iterdir():
+        if child.is_dir() and child.name.startswith("worker_"):
+            shutil.rmtree(child, ignore_errors=True)
+            print(f"[orchestrator] Wiped {child}")
 
 
 def main():
@@ -112,15 +79,14 @@ def main():
     parser.add_argument("--concert", default="wu_destiny_2026", help="Concert config name (e.g. wu_destiny_2026)")
     parser.add_argument("--mode", help="Run mode: minimum | friend | paranoid")
     parser.add_argument("--debug", action="store_true", help="Pause at each page for DevTools inspection")
-    parser.add_argument("--setup", action="store_true", help="Manual login session warmup (rarely needed; bot now auto-pauses for manual login if auto fails)")
+    parser.add_argument("--fresh", action="store_true", help="Wipe bot_data/worker_*/ before launch (forces re-login)")
     parser.add_argument("--sale-time", help="Sale time (e.g. '2026-06-30 10:00' Asia/Bangkok). Bot waits then 1s refresh from T-60s.")
     parser.add_argument("--browser", choices=["chromium", "chrome", "firefox", "webkit"],
                         help="Override browser. chrome=system Chrome (recommended for Akamai bypass).")
     args = parser.parse_args()
 
-    if args.setup:
-        asyncio.run(_setup_session())
-        return
+    if args.fresh:
+        _wipe_bot_data()
 
     settings = load_settings()
     if args.debug:
