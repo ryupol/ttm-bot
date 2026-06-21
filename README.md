@@ -18,8 +18,8 @@ cp secrets/.env.example secrets/.env
 # Edit secrets/.env with real credentials
 
 # Day before sale — login each worker (stores cookie)
-python3 orchestrator.py --worker 1 --login --skip-clock-check
-python3 orchestrator.py --worker 2 --login --skip-clock-check
+python3 orchestrator.py --worker 1 --login
+python3 orchestrator.py --worker 2 --login
 
 # Sale day — one terminal per worker
 python3 orchestrator.py --concert pjung_1st_fancon --worker 1 --sale-time "2026-07-01 10:00"
@@ -33,9 +33,9 @@ python3 orchestrator.py --concert pjung_1st_fancon --worker 2 --sale-time "2026-
 ### Step 1 — Day before / morning of sale: Login + store cookie
 
 ```bash
-python3 orchestrator.py --worker 1 --login --skip-clock-check
-python3 orchestrator.py --worker 2 --login --skip-clock-check
-python3 orchestrator.py --worker 3 --login --skip-clock-check
+python3 orchestrator.py --worker 1 --login
+python3 orchestrator.py --worker 2 --login
+python3 orchestrator.py --worker 3 --login
 # ... repeat for each worker
 ```
 
@@ -65,12 +65,12 @@ What happens:
 
 ```bash
 # Force fresh login (wipes bot_data, re-login from scratch)
-python3 orchestrator.py --worker 1 --login --fresh --skip-clock-check
+python3 orchestrator.py --worker 1 --login --fresh
 
 # Copy real Chrome cookies before login (strongest Akamai bypass)
-python3 orchestrator.py --worker 1 --login --copy-profile --skip-clock-check
+python3 orchestrator.py --worker 1 --login --copy-profile
 
-# Debug mode — pauses at each page, shows DevTools
+# Debug mode — pauses at each page, shows DevTools (use --skip-clock-check to bypass NTP check)
 python3 orchestrator.py --concert pjung_1st_fancon --worker 1 --debug --skip-clock-check
 
 # Dry-run timing rehearsal (simulates sale 90s in future)
@@ -225,7 +225,7 @@ python3 orchestrator.py [options]
 | `--debug` | Pause at each page for DevTools inspection |
 | `--fresh` | Wipe `bot_data/worker_N/` before launch (forces re-login) |
 | `--fresh-cooldown HOURS` | Warn if `bot_data/worker_N/` is younger than HOURS |
-| `--skip-clock-check` | Skip NTP clock-drift check at boot |
+| `--skip-clock-check` | Skip NTP clock-drift check (booking mode only — login skips it automatically) |
 | `--copy-profile` | Copy real Chrome cookies into `bot_data/worker_N/` before launch |
 
 ---
@@ -287,6 +287,7 @@ Dispatch loop: after every navigation, classifies URL → calls matching handler
 
 ```bash
 python3 orchestrator.py --concert my_concert_2026 --worker 1 --debug --skip-clock-check
+# --skip-clock-check bypasses NTP drift check — useful when testing offline or clock sync unavailable
 ```
 
 At each page pause:
