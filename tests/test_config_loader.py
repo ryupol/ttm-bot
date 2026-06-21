@@ -1,5 +1,5 @@
 import os
-from bot.config_loader import load_concert, load_accounts, load_mode, load_settings
+from bot.config_loader import load_concert, load_accounts, load_settings
 
 def test_load_concert_example():
     concert = load_concert("example_concert")
@@ -12,11 +12,6 @@ def test_load_settings():
     settings = load_settings()
     assert "mode" in settings
     assert "manual_solve_timeout" in settings
-
-def test_load_mode_friend():
-    mode = load_mode("friend")
-    assert len(mode["workers"]) >= 1
-    assert all("worker_id" in w and "browser" in w for w in mode["workers"])
 
 def test_load_accounts():
     # Account 2 uses env-var-name pattern (ACCOUNT_2_EMAIL etc) — test that resolution works.

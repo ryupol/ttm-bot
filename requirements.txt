@@ -1,7 +1,9 @@
-playwright==1.44.0
-playwright-stealth==1.0.6
+patchright
 pyyaml==6.0.1
 python-dotenv==1.0.1
 requests==2.31.0
 pytest==8.2.0
 pytest-asyncio==0.23.7
+ntplib==0.4.0
+pytesseract==0.3.10
+Pillow>=10.0

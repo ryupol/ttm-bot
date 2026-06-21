@@ -40,7 +40,11 @@ def _yaml(path: Path) -> dict:
 
 
 def load_settings() -> dict:
-    return _yaml(BASE / "settings.yaml")
+    data = _yaml(BASE / "settings.yaml")
+    data.setdefault("captcha_ocr_enabled", True)
+    data.setdefault("captcha_max_attempts", 5)
+    data.setdefault("prewarm_ttm_pages", 5)
+    return data
 
 
 def load_concert(concert_name: str) -> dict:
@@ -58,10 +62,6 @@ def load_concert(concert_name: str) -> dict:
     qi.setdefault("captcha_selector", "img.captcha, iframe[src*='recaptcha']")
     qi.setdefault("puzzle_selector", ".puzzle-slider, .geetest")
     return data
-
-
-def load_mode(mode_name: str) -> dict:
-    return _yaml(BASE / "modes" / f"{mode_name}.yaml")
 
 
 def load_accounts() -> dict:

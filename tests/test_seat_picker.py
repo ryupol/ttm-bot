@@ -32,14 +32,12 @@ def test_picks_closest_to_center_among_multiple_runs():
 # ---------------------------------------------------------------------------
 
 def test_prefer_center_picks_middle_row_first():
-    # Rows 1-8 available; without prefer_center it would pick row 1 (alphabetical/sorted asc)
     rows = list(range(1, 9))
     seats = []
     for r in rows:
         seats += make_seats(r, [10, 11, 12, 13])
     result = pick_seats(seats, count=4, strategy={"prefer_rows": [], "avoid_rows": [], "prefer_center": True}, total_cols=28)
     picked_row = result[0]["row"]
-    # Mid row = (1+8)/2 = 4.5 → rows 4 or 5 nearest
     assert picked_row in (4, 5), f"Expected middle row (4 or 5), got row {picked_row}"
 
 
@@ -74,16 +72,17 @@ def test_skips_avoid_rows():
 
 
 # ---------------------------------------------------------------------------
-# Fallback to fewer seats
+# Fewer than requested only when pool < count
 # ---------------------------------------------------------------------------
 
-def test_falls_back_to_fewer_seats_than_requested():
+def test_fewer_only_when_pool_smaller_than_count():
     seats = make_seats(7, [1, 2])
     result = pick_seats(seats, count=4, strategy={"prefer_rows": [7], "avoid_rows": [], "prefer_center": True}, total_cols=10)
+    # Only 2 seats in pool → returns 2, not 4
     assert len(result) == 2
 
 
-def test_falls_back_to_one_seat():
+def test_fewer_only_one_seat_in_pool():
     seats = make_seats(3, [5])
     result = pick_seats(seats, count=4, strategy={"prefer_rows": [], "avoid_rows": [], "prefer_center": True}, total_cols=10)
     assert len(result) == 1
@@ -96,29 +95,47 @@ def test_returns_empty_when_no_seats():
 
 
 # ---------------------------------------------------------------------------
-# Contiguity
+# Exact count: fill with non-adjacent when no full block available
 # ---------------------------------------------------------------------------
 
-def test_does_not_pick_non_contiguous_seats():
-    # cols 1, 3, 5 — no run of 2 contiguous; falls back to 1
+def test_exact_count_fill_across_gap():
+    # cols 1, 3, 5 — no run of 2 contiguous; new behavior: fill to exactly count=2
     seats = make_seats(1, [1, 3, 5])
     result = pick_seats(seats, count=2, strategy={"prefer_rows": [], "avoid_rows": [], "prefer_center": True}, total_cols=10)
-    assert len(result) == 1
+    assert len(result) == 2, f"Expected 2 seats via fill, got {len(result)}"
 
 
-def test_picks_contiguous_run_not_first_available():
-    # cols available: 1, 5, 6, 7 — best run of 3 is 5-7, not starting at 1
+def test_exact_count_fill_multi_row():
+    # row 1 has col 4,5 (adjacent run of 2), row 2 has col 7 — need 3 total
+    # Phase 1 fails (no run of 3), Phase 2: seed [4,5] from row1 + fill col7 from row2
+    seats = make_seats(1, [4, 5]) + make_seats(2, [7])
+    result = pick_seats(seats, count=3, strategy={"prefer_rows": [], "avoid_rows": [], "prefer_center": True}, total_cols=10)
+    assert len(result) == 3, f"Expected 3 seats via seed+fill, got {len(result)}"
+    ids = {s["id"] for s in result}
+    assert "r1c4" in ids and "r1c5" in ids, "Should include adjacent seed"
+    assert "r2c7" in ids, "Should fill with individual seat"
+
+
+def test_exact_count_prefers_adjacent_when_available():
+    # Full adjacent block exists — must pick it, NOT individual scattered seats
     seats = make_seats(1, [1, 5, 6, 7])
     result = pick_seats(seats, count=3, strategy={"prefer_rows": [], "avoid_rows": [], "prefer_center": True}, total_cols=10)
-    cols = [s["col"] for s in result]
-    assert cols == [5, 6, 7], f"Expected [5,6,7], got {cols}"
+    cols = sorted(s["col"] for s in result)
+    assert cols == [5, 6, 7], f"Should pick adjacent run 5-7, got {cols}"
+
+
+def test_exact_count_no_adjacent_at_all():
+    # cols 1, 3, 5, 7 — no adjacent pair; should still return count=4 (all individual)
+    seats = make_seats(1, [1, 3, 5, 7])
+    result = pick_seats(seats, count=4, strategy={"prefer_rows": [], "avoid_rows": [], "prefer_center": True}, total_cols=10)
+    assert len(result) == 4, f"Expected 4 individual seats, got {len(result)}"
 
 
 # ---------------------------------------------------------------------------
-# Multi-row: tries next row when current row can't fill count
+# Multi-row: tries next row when current row can't fill count alone
 # ---------------------------------------------------------------------------
 
-def test_falls_through_to_next_row_when_count_unmet():
+def test_falls_through_to_next_row_when_count_unmet_via_adjacent():
     # row 1 has only 2 seats, row 2 has 4 contiguous
     seats = make_seats(1, [4, 5]) + make_seats(2, [3, 4, 5, 6])
     result = pick_seats(seats, count=4, strategy={"prefer_rows": [], "avoid_rows": [], "prefer_center": True}, total_cols=10)

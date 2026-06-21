@@ -3,14 +3,23 @@ accounts:
     email_env: ACCOUNT_1_EMAIL
     pass_env: ACCOUNT_1_PASS
     citizen_id_env: ACCOUNT_1_CITIZEN_ID
-    proxy_id: null
   - id: 2
     email_env: ACCOUNT_2_EMAIL
     pass_env: ACCOUNT_2_PASS
     citizen_id_env: ACCOUNT_2_CITIZEN_ID
-    proxy_id: astrill_th
-proxies:
-  astrill_th:
-    type: http
-    host: 127.0.0.1
-    port: 8080
+  - id: 3
+    email_env: ACCOUNT_2_EMAIL
+    pass_env: ACCOUNT_2_PASS
+    citizen_id_env: ACCOUNT_2_CITIZEN_ID
+  - id: 4
+    email_env: ACCOUNT_1_EMAIL
+    pass_env: ACCOUNT_1_PASS
+    citizen_id_env: ACCOUNT_1_CITIZEN_ID
+  - id: 5
+    email_env: ACCOUNT_1_EMAIL
+    pass_env: ACCOUNT_1_PASS
+    citizen_id_env: ACCOUNT_1_CITIZEN_ID
+  - id: 6
+    email_env: ACCOUNT_2_EMAIL
+    pass_env: ACCOUNT_2_PASS
+    citizen_id_env: ACCOUNT_2_CITIZEN_ID

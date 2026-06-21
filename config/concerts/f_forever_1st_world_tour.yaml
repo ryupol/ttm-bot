@@ -1,0 +1,6 @@
+event_url: https://www.thaiticketmajor.com/concert/f-forever-1st-world-tour-in-bangkok.html
+ticket_count: 4
+
+zone_priority: [V8, V7, SM, SL]
+seat_strategy:
+  prefer_center: false

@@ -1,0 +1,6 @@
+event_url: https://www.thaiticketmajor.com/concert/pjung-1st-fancon.html
+ticket_count: 4
+
+zone_priority: [B1, B2, B3, A3]
+seat_strategy:
+  prefer_center: true

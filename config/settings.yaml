@@ -1,10 +1,18 @@
 base_url: https://www.thaiticketmajor.com
+# Override pre-warm external sites (2 picked randomly from list).
+# Default when omitted: google, youtube, wikipedia, bbc, reddit
+# prewarm_external_sites:
+#   - https://www.google.com
+#   - https://www.youtube.com
 headless: false
 mode: friend
 manual_solve_timeout: 300
 click_delay_min_ms: 50
 click_delay_max_ms: 300
 debug: false
+captcha_ocr_enabled: true
+captcha_max_attempts: 5
+prewarm_ttm_pages: 5
 telegram:
   enabled: true
   token_env: TELEGRAM_TOKEN
